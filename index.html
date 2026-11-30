@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>body{margin:0}[hidden]{display:none!important}*{box-sizing:border-box}</style>
+<title>MM Practice Lab</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* layout: sidebar of transaction codes, one working screen; stacks on phones */
+:root{--bg:#f4f6f9;--panel:#fff;--fg:#17233a;--mute:#5a677d;--line:#d5dce6;--navy:#0f2447;--teal:#0f766e;--gold:#d4a428;--bad:#b42318;--on:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b1424;--panel:#13203a;--fg:#e6ecf5;--mute:#9aa8bf;--line:#2a3b5c;--navy:#1c3260;--teal:#2dd4bf;--gold:#e5bb4a;--bad:#ff8b80;--on:#06201d;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0b1424;--panel:#13203a;--fg:#e6ecf5;--mute:#9aa8bf;--line:#2a3b5c;--navy:#1c3260;--teal:#2dd4bf;--gold:#e5bb4a;--bad:#ff8b80;--on:#06201d;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,sans-serif}
+header{background:var(--navy);color:#fff;border-bottom:3px solid var(--gold)}
+header div{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding-block:12px}
+header div,.wrap{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font-size:19px;margin:0}header small{display:block;opacity:.8}
+.wrap{display:grid;grid-template-columns:230px minmax(0,1fr);gap:16px;padding-block:16px}
+@media(max-width:720px){.wrap{grid-template-columns:minmax(0,1fr)}nav{display:flex;flex-wrap:wrap;gap:4px}}
+nav button{display:block;width:100%;text-align:left;background:none;color:var(--fg);border:1px solid transparent;font-weight:400}
+@media(max-width:720px){nav button{width:auto;border-color:var(--line)}nav button span{display:none}}
+nav button[aria-current]{background:var(--panel);border-color:var(--gold)}
+nav b{display:inline-block;min-width:62px;color:var(--teal)}
+main{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
+h2{margin:0 0 4px;font-size:18px}h3{font-size:14px;margin:20px 0 6px}p{margin:0 0 12px;color:var(--mute)}
+form{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+label{display:grid;gap:3px;font-size:12px;color:var(--mute);flex:1 1 150px}
+input,select{font:inherit;padding:7px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--fg);min-width:0}
+button{font:inherit;font-weight:600;padding:8px 14px;border-radius:5px;border:0;background:var(--teal);color:var(--on);cursor:pointer}
+:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+header input{width:170px;background:#fff;color:#17233a}
+.tbl{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}th{font-size:12px;color:var(--mute)}.r{text-align:right}
+#msg{border:1px solid var(--teal);border-radius:6px;padding:8px 12px;margin-bottom:12px}#msg.err{border-color:var(--bad);color:var(--bad)}
+.done{color:var(--teal);font-weight:700}li{margin-bottom:8px}
+</style>
+<header><div><span><h1>MM Practice Lab</h1><small>SAP-style procure-to-pay trainer with example data. Not SAP software.</small></span>
+<form id="cmd"><input id="tc" aria-label="Transaction code" placeholder="T-code, e.g. ME21N"><button>Go</button></form></div></header>
+<div class="wrap"><nav id="nav"></nav><main><div id="msg" role="status" hidden></div><div id="view"></div></main></div>
+<script>
+const KEY='mmlab1',GST=.18,LIMIT=50000,TOL=.05;
+const fresh=()=>({mat:[
+{id:'RM-1001',name:'EPS insulation panel',uom:'EA',price:180,qty:200,val:36000},
+{id:'RM-1002',name:'PCM gel pack 500 g',uom:'EA',price:65,qty:500,val:32500},
+{id:'PK-2001',name:'Corrugated outer box',uom:'EA',price:42,qty:100,val:4200}],
+ven:[{id:'V-100',name:'Example Polymers (fictional)'},{id:'V-200',name:'Sample Thermals (fictional)'},{id:'V-300',name:'Demo Cartons (fictional)'}],
+pr:[],po:[],md:[],inv:[],pay:[],fi:[],seen:[]});
+let S;try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}S=S||fresh();
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const r2=n=>Math.round((n+Number.EPSILON)*100)/100;
+const inr=n=>'₹'+n.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const M=id=>S.mat.find(m=>m.id===id),V=id=>S.ven.find(v=>v.id===id),PO=id=>S.po.find(p=>p.no==id);
+const map=m=>m.qty?m.val/m.qty:m.price;
+const next=(list,base)=>base+list.length+1;
+const need=(c,t)=>{if(!c)throw Error(t)};
+const num=(v,t)=>{const n=Number(v);need(n>0&&isFinite(n),t+' must be greater than zero.');return n};
+function post(ref,text,lines){lines=lines.map(l=>[l[0],r2(l[1])]).filter(l=>l[1]);S.fi.push({no:next(S.fi,4900000000),ref,text,lines})}
+function table(head,rows){return rows.length?`<div class="tbl"><table><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>`:'<p>No documents yet.</p>'}
+const sel=(n,label,opts)=>`<label>${label}<select name="${n}" id="f-${n}">${opts.map(o=>`<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('')}</select></label>`;
+const inp=(n,label,type='number',extra='step="any" min="0"')=>`<label>${label}<input name="${n}" id="f-${n}" type="${type}" ${type==='number'?extra:''} required></label>`;
+const form=(f,btn,empty)=>empty?`<p><b>${empty}</b></p>`:`<form id="act">${f}<button>${btn}</button></form>`;
+const mats=()=>S.mat.map(m=>[m.id,m.id+' '+m.name]);
+const openGR=()=>S.po.filter(p=>p.rel&&p.gr<p.qty),openIV=()=>S.po.filter(p=>p.inv<p.gr);
+const poOpt=(l,f)=>l.map(p=>[p.no,`${p.no} · ${p.mat} · ${f(p)}`]);
+
+const T={
+HOME:{n:'Exercises',v(){const ex=[
+['Create a new material in MM01.',S.mat.length>3],
+['Raise a purchase requisition for 100 units (ME51N).',S.pr.some(p=>p.qty==100)],
+['Convert a requisition into a purchase order (ME21N).',S.po.some(p=>p.pr)],
+['Order above ₹50,000 and release it (ME29N).',S.po.some(p=>p.rel&&p.qty*p.price>LIMIT)],
+['Receive a PO in two part deliveries (MIGO).',S.po.some(p=>S.md.filter(d=>d.po===p.no).length>1&&p.gr===p.qty)],
+['Post an invoice priced more than 5% above the PO, so it blocks (MIRO).',S.inv.some(i=>i.wasBlocked)],
+['Release the blocked invoice (MRBR) and pay it (F-53).',S.inv.some(i=>i.wasBlocked&&i.paid)],
+['Issue stock to production (MIGOGI).',S.md.some(d=>d.type==='201')],
+['Check stock (MMBE) and confirm every journal balances (FB03).',['MMBE','FB03'].every(c=>S.seen.includes(c))&&S.fi.length>0]];
+return `<p>Work through these in order. Each ticks itself when your data shows it is done. ${ex.filter(e=>e[1]).length} of ${ex.length} complete. Progress stays in this browser only.</p><ol>${ex.map(e=>`<li>${e[0]} ${e[1]?'<span class="done">✓ Done</span>':''}</li>`).join('')}</ol><h3>Flow</h3><p>PR → PO → Release → Goods receipt → Invoice → Payment</p><button type="button" id="reset">Reset practice data</button>`}},
+MM01:{n:'Create material',d:'Add a material master record. Stock starts at zero.',
+v:()=>form(inp('id','Material code','text')+inp('name','Description','text')+sel('uom','Unit',[['EA','EA'],['KG','KG'],['M','M']])+inp('price','Standard start price (₹)'),'Create material')+'<h3>Material master</h3>'+table(['Code','Description','Unit','Moving avg price'],S.mat.map(m=>[esc(m.id),esc(m.name),m.uom,inr(map(m))])),
+go(f){const id=f.id.trim().toUpperCase();need(id&&f.name.trim(),'Enter a code and description.');need(!M(id),'Material '+id+' already exists.');S.mat.push({id,name:f.name.trim(),uom:f.uom,price:r2(num(f.price,'Price')),qty:0,val:0});return 'Material '+id+' created.'}},
+ME51N:{n:'Create requisition',d:'Request material. A requisition has no accounting effect.',
+v:()=>form(sel('mat','Material',mats())+inp('qty','Quantity')+inp('date','Delivery date','date'),'Save requisition')+'<h3>Requisitions</h3>'+table(['PR','Material','Qty','Delivery','Status'],S.pr.map(p=>[p.no,esc(p.mat),p.qty,p.date,p.po?'Ordered '+p.po:'Open'])),
+go(f){const no=next(S.pr,10000000);S.pr.push({no,mat:f.mat,qty:num(f.qty,'Quantity'),date:f.date});return 'Purchase requisition '+no+' created.'}},
+ME21N:{n:'Create purchase order',d:'Order from a vendor. Pick a requisition to copy its material and quantity, or order directly. Value above ₹50,000 needs release.',
+v(){return form(sel('pr','Reference requisition',[['','None (direct order)'],...S.pr.filter(p=>!p.po).map(p=>[p.no,`${p.no} · ${p.mat} · ${p.qty}`])])+sel('ven','Vendor',S.ven.map(v=>[v.id,v.id+' '+v.name]))+sel('mat','Material (direct order)',mats())+`<label>Quantity (direct order)<input name="qty" id="f-qty" type="number" step="any" min="0"></label>`+inp('price','Net price per unit (₹)'),'Save order')+'<h3>Purchase orders</h3>'+table(['PO','Vendor','Material','Qty','Price','Value','Received','Invoiced','Release'],S.po.map(p=>[p.no,p.ven,esc(p.mat),p.qty,inr(p.price),inr(p.qty*p.price),p.gr,p.inv,p.rel?'Released':'Pending']))},
+go(f){const pr=S.pr.find(p=>p.no==f.pr),no=next(S.po,4500000000),qty=pr?pr.qty:num(f.qty,'Quantity'),price=r2(num(f.price,'Price'));const rel=qty*price<=LIMIT;S.po.push({no,pr:pr&&pr.no,ven:f.ven,mat:pr?pr.mat:f.mat,qty,price,gr:0,inv:0,rel});if(pr)pr.po=no;return `Purchase order ${no} created.`+(rel?'':' It needs release in ME29N.')}},
+ME29N:{n:'Release purchase order',d:'Approve orders above ₹50,000.',
+v(){const l=S.po.filter(p=>!p.rel);return form(sel('po','Order awaiting release',poOpt(l,p=>inr(p.qty*p.price))),'Release order',!l.length&&'No orders are waiting for release.')},
+go(f){PO(f.po).rel=true;return 'Order '+f.po+' released.'}},
+MIGO:{n:'Goods receipt (101)',d:'Receive against a PO. Posts Dr Inventory, Cr GR/IR clearing.',
+v(){const l=openGR();return form(sel('po','Purchase order',poOpt(l,p=>'open '+r2(p.qty-p.gr)))+inp('qty','Quantity received'),'Post receipt',!l.length&&'No released orders are open for receipt.')},
+go(f){const p=PO(f.po),q=num(f.qty,'Quantity');need(q<=r2(p.qty-p.gr),'Only '+r2(p.qty-p.gr)+' units are open on this order.');const m=M(p.mat),a=r2(q*p.price),no=next(S.md,5000000000);m.qty=r2(m.qty+q);m.val=r2(m.val+a);p.gr=r2(p.gr+q);S.md.push({no,type:'101',po:p.no,mat:m.id,qty:q,val:a});post(no,'Goods receipt',[['Inventory',a],['GR/IR clearing',-a]]);return `Material document ${no} posted.`}},
+MIGOGI:{n:'Goods issue (201)',d:'Issue stock to a cost centre at moving average price.',
+v:()=>form(sel('mat','Material',S.mat.map(m=>[m.id,`${m.id} · stock ${m.qty}`]))+inp('qty','Quantity')+sel('cc','Cost centre',[['PROD-01','PROD-01 Assembly'],['QA-01','QA-01 Quality']]),'Post issue'),
+go(f){const m=M(f.mat),q=num(f.qty,'Quantity');need(q<=m.qty,'Only '+m.qty+' units are in stock.');const a=q===m.qty?m.val:r2(q*map(m)),no=next(S.md,5000000000);m.price=map(m);m.qty=r2(m.qty-q);m.val=r2(m.val-a);S.md.push({no,type:'201',mat:m.id,qty:q,val:a,cc:f.cc});post(no,'Issue to '+f.cc,[['Material consumption',a],['Inventory',-a]]);return `Material document ${no} posted.`}},
+MIRO:{n:'Vendor invoice',d:'Verify an invoice against received quantity (three-way match). GST 18% is added. A price more than 5% above the PO blocks payment.',
+v(){const l=openIV();return form(sel('po','Purchase order',poOpt(l,p=>`to invoice ${r2(p.gr-p.inv)} @ ${inr(p.price)}`))+inp('qty','Invoice quantity')+inp('price','Invoice price per unit (₹)'),'Post invoice',!l.length&&'Nothing to invoice. Post a goods receipt first.')+'<h3>Invoices</h3>'+table(['Invoice','PO','Qty','Gross','Status'],S.inv.map(i=>[i.no,i.po,i.qty,inr(i.gross),i.paid?'Paid':i.blocked?'Blocked':'Due']))},
+go(f){const p=PO(f.po),q=num(f.qty,'Quantity'),price=r2(num(f.price,'Price'));need(q<=r2(p.gr-p.inv),'Only '+r2(p.gr-p.inv)+' received units are not yet invoiced.');const m=M(p.mat),base=r2(q*p.price),net=r2(q*price),tax=r2(net*GST),gross=r2(net+tax),diff=r2(net-base);
+let toStock=r2(diff*Math.min(m.qty,q)/q);if(m.val+toStock<0)toStock=-m.val;m.val=r2(m.val+toStock);
+const blocked=price>p.price*(1+TOL),no=next(S.inv,5105600000);p.inv=r2(p.inv+q);S.inv.push({no,po:p.no,ven:p.ven,qty:q,gross,blocked,wasBlocked:blocked,paid:false});
+post(no,'Vendor invoice',[['GR/IR clearing',base],['Inventory',toStock],['Price difference',r2(diff-toStock)],['Input GST',tax],['Vendor '+p.ven,-gross]]);return `Invoice ${no} posted.`+(blocked?' Payment is blocked for price variance.':'')}},
+MRBR:{n:'Release blocked invoice',d:'Approve a price variance so the invoice can be paid.',
+v(){const l=S.inv.filter(i=>i.blocked);return form(sel('inv','Blocked invoice',l.map(i=>[i.no,`${i.no} · ${inr(i.gross)}`])),'Release invoice',!l.length&&'No invoices are blocked.')},
+go(f){S.inv.find(i=>i.no==f.inv).blocked=false;return 'Invoice '+f.inv+' released.'}},
+'F-53':{n:'Vendor payment',d:'Pay a released invoice in full. (A finance step that closes the cycle.)',
+v(){const l=S.inv.filter(i=>!i.paid&&!i.blocked);return form(sel('inv','Invoice due',l.map(i=>[i.no,`${i.no} · ${i.ven} · ${inr(i.gross)}`])),'Post payment',!l.length&&'No released invoices are due.')},
+go(f){const i=S.inv.find(x=>x.no==f.inv),no=next(S.pay,1500000000);i.paid=true;S.pay.push({no,inv:i.no});post(no,'Payment',[['Vendor '+i.ven,i.gross],['Bank',-i.gross]]);return `Payment ${no} posted.`}},
+MMBE:{n:'Stock overview',d:'Current quantity and value, plus material movements.',
+v:()=>table(['Material','Description','Stock','Unit','Moving avg','Value'],S.mat.map(m=>[esc(m.id),esc(m.name),m.qty,m.uom,inr(map(m)),inr(m.val)]))+'<h3>Material documents</h3>'+table(['Document','Movement','Material','Qty','Value'],S.md.map(d=>[d.no,d.type,esc(d.mat),d.qty,inr(d.val)]))},
+FB03:{n:'Accounting entries',d:'Every journal created by your postings.',
+v:()=>S.fi.length?S.fi.slice().reverse().map(j=>`<h3>${j.no} · ${esc(j.text)} · ref ${j.ref}</h3>`+table(['Account','Debit','Credit'],[...j.lines.map(l=>[esc(l[0]),l[1]>0?inr(l[1]):'',l[1]<0?inr(-l[1]):'']),['<b>Total</b>',...[1,-1].map(s=>'<b>'+inr(j.lines.reduce((a,l)=>a+(l[1]*s>0?l[1]*s:0),0))+'</b>')]])).join(''):'<p>No entries yet. Post a goods receipt to create one.</p>'}};
+let cur='HOME';const $=id=>document.getElementById(id);
+function msg(t,err){const m=$('msg');m.hidden=!t;m.textContent=t||'';m.className=err?'err':''}
+function render(){const t=T[cur];if(cur!=='HOME'&&!S.seen.includes(cur)){S.seen.push(cur);save()}
+$('nav').innerHTML=Object.entries(T).map(([c,x])=>`<button data-c="${c}" ${c===cur?'aria-current="page"':''}>${c==='HOME'?x.n:`<b>${c}</b> <span>${x.n}</span>`}</button>`).join('');
+$('view').innerHTML=`<h2>${cur==='HOME'?'':cur+' · '}${t.n}</h2>${t.d?`<p>${t.d}</p>`:''}${t.v()}`}
+const open=c=>{cur=c;msg();render()};
+$('nav').onclick=e=>{const b=e.target.closest('button');if(b)open(b.dataset.c)};
+$('cmd').onsubmit=e=>{e.preventDefault();const c=$('tc').value.trim().toUpperCase().replace(/^\/N/,'');T[c]?open(c):msg('Transaction '+(c||'(blank)')+' is not in this lab. Pick one from the menu.',true)};
+$('view').onsubmit=e=>{e.preventDefault();try{const t=T[cur].go(Object.fromEntries(new FormData(e.target)));save();render();msg(t)}catch(x){msg(x.message,true)}};
+let armed=false;$('view').onclick=e=>{if(e.target.id!=='reset')return;if(!armed){armed=true;e.target.textContent='Click again to erase your work';return}armed=false;S=fresh();save();open('HOME')};
+render();
+</script>
